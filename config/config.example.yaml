@@ -45,6 +45,7 @@ logs_folder: "logs"
 stats_folder: "stats"
 debug: true
 dev_mode: false
+webui_port: 6397
 
 # Posting Thresholds: An article is posted if all scores are met, or if, between importance and urgency, one is 1 point below, but the other is at least 1 point above.
 min_relevance_score: 8

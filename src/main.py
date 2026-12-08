@@ -14,14 +14,17 @@ from .database import DatabaseManager
 from .analyzer_llm import NewsAnalyzer
 from .publisher import TelegramPublisher
 from .bot_manager import TelegramBotManager
+from .webui import start_webui
 
 HEARTBEAT_FILE = "/tmp/newsfeed_heartbeat"
 logger = None
 
 class NewsFeedApp:
     def __init__(self, config_path: str = "config/config.yaml"):
-        from . import analyzer_llm, article, fetcher, publisher, config as config_mod, cross_promoter, database
+        from . import analyzer_llm, article, fetcher, publisher, config as config_mod, cross_promoter, database, webui
         self._is_running_cycle = False
+        self.config_path = config_path
+        self.webui_server = None
         self.config = load_config(config_path)
 
         global logger
@@ -37,6 +40,7 @@ class NewsFeedApp:
             config_mod.logger.setLevel(level)
             cross_promoter.logger.setLevel(level)
             database.logger.setLevel(level)
+            webui.logger.setLevel(level)
 
         self.db = DatabaseManager(self.config.database_path)
         self.fetcher = FeedFetcher(self.db)
@@ -202,6 +206,9 @@ class NewsFeedApp:
 
     def _restart_application(self):
         logger.info("[Maintenance] Restarting application to force log rotation")
+        if self.webui_server:
+            self.webui_server.shutdown()
+            self.webui_server.server_close()
 
         # Determine how the app was started to preserve package context
         if __package__:
@@ -262,6 +269,8 @@ class NewsFeedApp:
         if self.config.dev_mode:
             logger.info("Development mode enabled")
 
+        self.webui_server = start_webui(self.config, self.config_path)
+
         # Write initial heartbeat before anything else
         try:
             with open(HEARTBEAT_FILE, "w") as f:
@@ -300,6 +309,10 @@ class NewsFeedApp:
         while running:
             schedule.run_pending()
             time.sleep(1)
+
+        if self.webui_server:
+            self.webui_server.shutdown()
+            self.webui_server.server_close()
 
 if __name__ == "__main__":
     app = NewsFeedApp()

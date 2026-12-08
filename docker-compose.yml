@@ -4,6 +4,8 @@ services:
     container_name: newsfeed_app
     restart: unless-stopped
     working_dir: /app
+    ports:
+      - "6397:6397"
     volumes:
       - .:/app
     environment:

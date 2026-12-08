@@ -69,6 +69,7 @@ class AppConfig:
     duplicate_check_days: int = 2
     debug: bool = False
     dev_mode: bool = False
+    webui_port: int = 6397
 
 def load_config(config_path: str = "config/config.yaml") -> AppConfig:
     """
@@ -136,7 +137,8 @@ def load_config(config_path: str = "config/config.yaml") -> AppConfig:
             stats_retention_days=raw_config.get('stats_retention_days', 30),
             duplicate_check_days=raw_config.get('duplicate_check_days', 2),
             debug=raw_config.get('debug', False),
-            dev_mode=raw_config.get('dev_mode', False)
+            dev_mode=raw_config.get('dev_mode', False),
+            webui_port=raw_config.get('webui_port', 6397)
         )
 
         for theme in raw_config['themes']:
