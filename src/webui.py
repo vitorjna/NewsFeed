@@ -196,7 +196,7 @@ th {{ background: #f9fafb; font-weight: 600; }}
                 self.wfile.write(chunk)
 
 
-def start_webui(config, config_path: str = "config/config.yaml") -> Optional[ThreadingHTTPServer]:
+def start_webui(config) -> Optional[ThreadingHTTPServer]:
     """Starts the WebUI HTTP server in a background daemon thread."""
     if not config.webui_port or config.webui_port <= 0:
         logger.info("[WebUI] Disabled (webui_port <= 0)")
@@ -204,7 +204,6 @@ def start_webui(config, config_path: str = "config/config.yaml") -> Optional[Thr
 
     roots = {
         "logs": os.path.abspath(config.logs_folder),
-        "config": os.path.dirname(os.path.abspath(config_path)),
         "database": os.path.dirname(os.path.abspath(config.database_path)),
         "stats": os.path.abspath(config.stats_folder),
     }

@@ -69,7 +69,6 @@ def test_webui_endpoints():
         cfg, config_path = _make_config(tmp_dir)
         roots = {
             "logs": cfg.logs_folder,
-            "config": os.path.dirname(config_path),
             "database": os.path.dirname(cfg.database_path),
             "stats": cfg.stats_folder,
         }
@@ -84,8 +83,21 @@ def test_webui_endpoints():
             with urllib.request.urlopen(f"{base}/") as resp:
                 html_body = resp.read().decode("utf-8")
                 assert resp.status == 200
-                for section in ("Logs", "Config", "Database", "Stats"):
+                for section in ("Logs", "Database", "Stats"):
                     assert section in html_body
+                assert "Config" not in html_body
+
+            try:
+                urllib.request.urlopen(f"{base}/browse/config")
+                assert False, "Expected 404 for the removed config section"
+            except urllib.error.HTTPError as err:
+                assert err.code == 404
+
+            try:
+                urllib.request.urlopen(f"{base}/file/config/config.yaml")
+                assert False, "Expected 404 for the removed config file route"
+            except urllib.error.HTTPError as err:
+                assert err.code == 404
 
             with urllib.request.urlopen(f"{base}/browse/logs") as resp:
                 assert "app.log" in resp.read().decode("utf-8")
@@ -114,7 +126,7 @@ def test_webui_endpoints():
             server.shutdown()
             server.server_close()
 
-        assert start_webui(cfg, config_path) is None
+        assert start_webui(cfg) is None
         print("[PASS] WebUI tests passed")
 
 

@@ -269,7 +269,7 @@ class NewsFeedApp:
         if self.config.dev_mode:
             logger.info("Development mode enabled")
 
-        self.webui_server = start_webui(self.config, self.config_path)
+        self.webui_server = start_webui(self.config)
 
         # Write initial heartbeat before anything else
         try:
