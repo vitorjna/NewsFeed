@@ -154,7 +154,7 @@ class NewsFeedApp:
 
     def _perform_daily_maintenance(self):
         logger.info("[Maintenance] Starting DB maintenance")
-        self.db.purge_old_entries(days_delete_unpublished=180, days_delete_published=365)
+        self.db.purge_old_entries(days_delete_unpublished=366, days_delete_published=740)
         self.db.cleanup_embeddings(days=self.config.duplicate_check_days + 1)
         self.db.optimize()
         logger.info("[Maintenance] DB maintenance completed")

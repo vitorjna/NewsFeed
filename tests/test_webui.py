@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import urllib.error
 import urllib.request
@@ -6,10 +7,12 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 import threading
 import sys
+from urllib.parse import urlencode
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from src.config import AppConfig, EmbeddingConfig, LLMConfig, load_config
+import src.webui as webui
 from src.webui import WebUIHandler, start_webui
 
 
@@ -130,5 +133,186 @@ def test_webui_endpoints():
         print("[PASS] WebUI tests passed")
 
 
+def test_database_search_read_only():
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        db_path = os.path.join(tmp_dir, "articles.db")
+        connection = sqlite3.connect(db_path)
+        connection.execute("CREATE TABLE feeds (id INTEGER PRIMARY KEY, name TEXT)")
+        connection.execute(
+            "CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, stage TEXT, details TEXT, "
+            "date_seen DATETIME, published_at DATETIME, event_day DATE)"
+        )
+        connection.executemany("INSERT INTO feeds (id, name) VALUES (?, ?)", [(index + 1, f"Feed {index}") for index in range(105)])
+        connection.executemany(
+            "INSERT INTO articles (title, stage, details, date_seen, published_at, event_day) VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    f"Article {index}",
+                    "NEW" if index % 2 else "PUBLISHED",
+                    "matching detail " + "x" * 300 + "<script>" if index == 0 else "matching detail",
+                    f"2026-12-{index % 3 + 1:02d} 10:00:00",
+                    f"2026-12-{index % 3 + 1:02d} 23:00:00" if index % 2 == 0 else None,
+                    f"2026-12-{index % 3 + 1:02d}",
+                )
+                for index in range(105)
+            ],
+        )
+        connection.commit()
+        connection.close()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), partial(WebUIHandler, roots={}, database_path=db_path))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_address[1]}/search"
+        try:
+            with urllib.request.urlopen(base) as response:
+                page = response.read().decode("utf-8")
+                assert "value='NEW'" in page and "value='PUBLISHED'" in page
+                assert "Advanced SQL" in page
+                assert "<body class='wide'>" in page
+                assert "position: sticky" in page
+                assert "name='operator_date_seen'" in page
+                assert "name='operator_published_at'" in page
+                assert "name='operator_event_day'" in page
+
+            for column, operator, value, expected_count in (
+                ("date_seen", "=", "2026-12-01", "35"),
+                ("date_seen", ">", "2026-12-02", "35"),
+                ("event_day", "<", "2026-12-02", "35"),
+                ("published_at", "=", "2026-12-01", "18"),
+            ):
+                request = urllib.request.Request(
+                    base,
+                    data=urlencode(
+                        {
+                            "mode": "search",
+                            "columns": column,
+                            f"operator_{column}": operator,
+                            f"value_{column}": value,
+                        }
+                    ).encode("utf-8"),
+                )
+                with urllib.request.urlopen(request) as response:
+                    assert f"{expected_count} result(s)" in response.read().decode("utf-8")
+
+            request = urllib.request.Request(
+                base,
+                data=urlencode(
+                    {
+                        "mode": "search",
+                        "columns": "date_seen",
+                        "operator_date_seen": ">= 1 --",
+                        "value_date_seen": "2026-12-01",
+                    }
+                ).encode("utf-8"),
+            )
+            with urllib.request.urlopen(request) as response:
+                assert "Choose &gt;, &lt;, or = for date comparisons." in response.read().decode("utf-8")
+
+            request = urllib.request.Request(
+                base,
+                data=urlencode(
+                    {"mode": "search", "columns": "title", "value_title": "Article 1%"}
+                ).encode("utf-8"),
+            )
+            with urllib.request.urlopen(request) as response:
+                page = response.read().decode("utf-8")
+                assert "16 result(s)" in page
+                assert "Article 104" in page
+
+            request = urllib.request.Request(
+                base,
+                data=urlencode(
+                    {
+                        "mode": "search",
+                        "columns": ["title", "stage"],
+                        "value_title": "Article 1%",
+                        "value_stage": "PUBLISHED",
+                    },
+                    doseq=True,
+                ).encode("utf-8"),
+            )
+            with urllib.request.urlopen(request) as response:
+                page = response.read().decode("utf-8")
+                assert "8 result(s)" in page
+                assert "Article 10" in page and "Article 11</td>" not in page
+
+            request = urllib.request.Request(
+                base,
+                data=urlencode({"mode": "search", "columns": "details", "value_details": "matching"}).encode("utf-8"),
+            )
+            with urllib.request.urlopen(request) as response:
+                assert "100 result(s)" in response.read().decode("utf-8")
+
+            request = urllib.request.Request(
+                base,
+                data=urlencode({"mode": "advanced", "sql": "SELECT COUNT(*) AS total FROM articles"}).encode("utf-8"),
+            )
+            with urllib.request.urlopen(request) as response:
+                assert ">105</td>" in response.read().decode("utf-8")
+
+            request = urllib.request.Request(
+                base,
+                data=urlencode(
+                    {"mode": "advanced", "sql": "SELECT details FROM articles WHERE id = 1"}
+                ).encode("utf-8"),
+            )
+            with urllib.request.urlopen(request) as response:
+                page = response.read().decode("utf-8")
+                summary = page.split("<summary>", 1)[1].split("</summary>", 1)[0]
+                assert "<details><summary>" in page and "Expand" in summary and "Collapse" in summary
+                assert "x" * 90 not in summary
+                assert "x" * 300 + "&lt;script&gt;" in page
+                assert "<script>" not in page
+
+            request = urllib.request.Request(
+                base,
+                data=urlencode(
+                    {
+                        "mode": "advanced",
+                        "sql": (
+                            "SELECT COUNT(*) AS joined FROM articles "
+                            "JOIN feeds ON feeds.id = articles.id"
+                        ),
+                    }
+                ).encode("utf-8"),
+            )
+            with urllib.request.urlopen(request) as response:
+                assert ">105</td>" in response.read().decode("utf-8")
+
+            request = urllib.request.Request(
+                base,
+                data=urlencode({"mode": "advanced", "sql": "DELETE FROM articles"}).encode("utf-8"),
+            )
+            with urllib.request.urlopen(request) as response:
+                assert "not authorized" in response.read().decode("utf-8").lower()
+
+            webui.MAX_SEARCH_SECONDS = 0.02
+            request = urllib.request.Request(
+                base,
+                data=urlencode(
+                    {
+                        "mode": "advanced",
+                        "sql": (
+                            "WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL "
+                            "SELECT n + 1 FROM numbers WHERE n < 100000000) SELECT MAX(n) FROM numbers"
+                        ),
+                    }
+                ).encode("utf-8"),
+            )
+            with urllib.request.urlopen(request) as response:
+                assert "time limit" in response.read().decode("utf-8").lower()
+        finally:
+            webui.MAX_SEARCH_SECONDS = 3
+            server.shutdown()
+            server.server_close()
+
+        connection = sqlite3.connect(db_path)
+        assert connection.execute("SELECT COUNT(*) FROM articles").fetchone()[0] == 105
+        connection.close()
+        print("[PASS] WebUI database search tests passed")
+
+
 if __name__ == "__main__":
     test_webui_endpoints()
+    test_database_search_read_only()

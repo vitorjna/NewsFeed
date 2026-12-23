@@ -282,7 +282,7 @@ class DatabaseManager:
             conn = sqlite3.connect(self.db_path)
             # VACUUM is especially useful after purge_old_entries and cleanup_embeddings
             # It also applies auto_vacuum setting if it was changed for an existing database
-            conn.execute("VACUUM;")
+            # conn.execute("VACUUM;") # removed: unnecessary and causes SSD wear
             conn.execute("PRAGMA optimize;")
             conn.close()
             logger.info("Database optimization completed.")
